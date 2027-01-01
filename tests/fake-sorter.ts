@@ -366,11 +366,12 @@ if (import.meta.main) {
           return ok({ thread: { id }, model: p.model, cwd: p.cwd });
         }
         case "turn/start": {
-          note({ kind, m: m.method, effort: p.effort });
+          const text = p.input.map((x: any) => x.text || "").join("");
+          note({ kind, m: m.method, effort: p.effort, text });
           ok({ turn: { id: "t1" } });
           say("item/completed", {
             threadId: p.threadId,
-            item: { type: "agentMessage", id: "i" + Math.random(), text: answer(p.input.map((x: any) => x.text || "").join("")) },
+            item: { type: "agentMessage", id: "i" + Math.random(), text: answer(text) },
           });
           return say("turn/completed", { threadId: p.threadId, turn: { id: "t1", status: "completed", error: null } });
         }
@@ -381,15 +382,24 @@ if (import.meta.main) {
         }
         case "session/list":
           return ok({ sessions: kept });
-        case "session/prompt":
+        case "session/prompt": {
+          const raw = p.prompt.map((x: any) => x.text || "").join("");
+          const cut = raw.indexOf("\n\n---\n\n");
+          const tail = cut >= 0 ? raw.slice(cut + 7) : raw;
+          const msg = /^(SESSION STATE:|HISTORY ENTRY REQUEST|OVERVIEW REQUEST|SUGGESTION REQUEST|NAME THIS SESSION|NAME PAST SESSIONS)/.test(
+            tail,
+          )
+            ? tail
+            : raw;
           say("session/update", {
             sessionId: p.sessionId,
             update: {
               sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: answer(p.prompt.map((x: any) => x.text || "").join("")) },
+              content: { type: "text", text: answer(msg) },
             },
           });
           return ok({ stopReason: "end_turn" });
+        }
         default:
           return ok(m.method === "session/set_config_option" ? { configOptions: config } : { data: [] });
       }

@@ -6,7 +6,7 @@ import { Badge, Btn, Info, Notices, Seg, Toggle } from "./bits.tsx";
 import { Deleted } from "./Bin.tsx";
 import { ModelPick } from "./Composer.tsx";
 import { plural, tilde } from "./format.ts";
-import { HistorySettings } from "./History.tsx";
+import { BackgroundSettings, HistorySettings } from "./History.tsx";
 import { Icon } from "./icons.tsx";
 import { IdeaModel } from "./Ideas.tsx";
 import { archived, showAway } from "./list.ts";
@@ -65,8 +65,8 @@ export const GROUPS: [id: string, icon: string, title: string, words: string, ab
     "tools",
     "spark",
     "Tools",
-    "pictures comfyui ideas look up web sites history suggestions saved prompts",
-    "Pictures on your PC, who sorts your ideas and what they may look up, session history, saved prompts.",
+    "pictures comfyui ideas look up web sites background codex antigravity opencode non-claude recap overview history suggestions saved prompts",
+    "Pictures on your PC, who sorts your ideas and what they may look up, background tasks, session history, saved prompts.",
   ],
   ["devices", "phone", "Devices", "iphone pair other mac tailscale remote", "Your iPhone, and a Mac that is always on."],
   ["data", "archive", "Data", "backup archive deleted version build commit update install", "Backups, the archive, and what was deleted."],
@@ -411,6 +411,7 @@ export function Settings() {
       <>
         <PictureSettings />
         <IdeaModel />
+        <BackgroundSettings />
         <HistorySettings />
         <SavedPrompts />
       </>

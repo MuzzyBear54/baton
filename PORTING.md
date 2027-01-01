@@ -68,13 +68,14 @@ a picture; `shell/linux/snapshot.py` is one in 80 lines.
 
 Sessions, hand-offs, cross-checks, merging, schedules, and connections work with other agents, sorting ideas with Codex. These ask Claude only:
 
-- **Summary**: `pickAccount()` and `eligible()` in `core/recap.ts`
-- **History and Suggestions**: `pickPersonalClaude()` in `core/history.ts`, used by `core/suggest.ts`; the models in `core/types.ts` and `ui/History.tsx`
+- **Summary & Overview**: `pickAccount()` and `eligible()` in `core/recap.ts` (used by `core/overview.ts`)
+- **History, Suggestions, and session names**: `pickPersonalClaude()` in `core/history.ts` (used by `core/suggest.ts` and `core/names.ts`); the models in `core/types.ts` and `ui/History.tsx`
 - **Agents on other machines**: `core/machines/agents.ts`. That is real work, not a switch
 
-The first two are easy: `once()` in `core/oneshot.ts` asks any agent the same way, so only the choice of the account has to change. Codex is the
-safe choice. Agents over ACP (Antigravity, OpenCode) cannot have their tools taken away beforehand, and what they read may come from anywhere;
-`choose()` in `core/ideas.ts` leaves them out for that reason.
+For the first two, **Settings › Tools › Background tasks** (`prefs.background`, off by default) lets you allow Codex without code changes:
+automatic mode prefers Claude and falls back to Codex (`ephemeral`, no tools), or you can pin a Claude or Codex account and model. When
+enabled, Codex reads your sessions, including Claude ones. Agents over ACP (Antigravity, OpenCode) are left out here and in `choose()` in
+`core/ideas.ts`, because their tools cannot be taken away beforehand and what they read may come from anywhere.
 
 ## Paying per token
 

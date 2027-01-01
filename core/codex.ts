@@ -457,6 +457,7 @@ export class CodexDriver implements Driver {
   private c: CodexClient;
   private id = "";
   private turn: string | null = null;
+  private turnGen = 0;
   /** Asked to stop before the turn had a name. */ private stopSoon = false;
   private asks = new Map<string, { rid: any; method: string; p: any; pending: Pending }>();
   private buf = new Map<string, Item>();
@@ -548,10 +549,12 @@ export class CodexDriver implements Driver {
       }
     }
     this.stopSoon = false;
+    const gen = this.turnGen;
     const r = await this.rpc!.call("turn/start", { threadId: this.id, input, clientUserMessageId: id, ...this.over }, 60000);
-    this.turn = r.turn?.id || this.turn;
+    // `turn/completed` can arrive in the same stdio chunk as the `turn/start` reply; don't resurrect a finished turn id.
+    if (this.turnGen === gen) this.turn = r.turn?.id || this.turn;
     this.over = {};
-    if (this.stopSoon) await this.interrupt();
+    if (this.stopSoon && this.turn) await this.interrupt();
   }
   async compact(_keep: string) {
     this.s.status("working", "Compacting context");
@@ -599,6 +602,7 @@ export class CodexDriver implements Driver {
       const e = p.turn.error,
         info = e?.codexErrorInfo,
         limit = info === "usageLimitExceeded" || info === "rateLimitExceeded";
+      this.turnGen++;
       this.turn = null;
       if (e && !limit) this.push({ k: "note", id: p.turn.id + ":err", ts: at, level: "error", text: clip(e.message, 500) });
       this.s.turnEnd({ error: e?.message, limit, cancelled: p.turn.status === "interrupted" });

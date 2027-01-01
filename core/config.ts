@@ -215,6 +215,7 @@ const PREF_DEFAULTS: Prefs = {
   ideas: {},
   ideaWeb: { on: false, sites: SITES },
   history: { auto: true, quietMin: 60, sweepModel: "sonnet", suggestModel: "sonnet", names: true },
+  background: { other: false },
   pictures: PIC_DEFAULTS,
   allowMetered: false,
   newVersions: true,
@@ -242,6 +243,7 @@ export function loadPrefs() {
     team: { ...PREF_DEFAULTS.team, ...(s.team || {}) },
     ideaWeb: { ...structuredClone(PREF_DEFAULTS.ideaWeb), ...(s.ideaWeb || {}) },
     history: { ...PREF_DEFAULTS.history, ...(s.history || {}) },
+    background: { ...PREF_DEFAULTS.background!, ...(s.background || {}) },
     pictures: { ...PREF_DEFAULTS.pictures, ...(s.pictures || {}) },
     look: { ...PREF_DEFAULTS.look, ...(s.look || {}) },
   };

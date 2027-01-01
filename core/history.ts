@@ -4,7 +4,7 @@
 // has allowed that (policy.ts, `unasked`). Never records private sessions or pictures.
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { byExpiry, outlook, type Outlook } from "./advice.ts";
+import { byExpiry, outlook, tierModel, type Outlook } from "./advice.ts";
 import { ASKS_FIELD, ASKS_RULES, readAsks, same } from "./asks.ts";
 import { LARGE, life, thousands } from "./cache.ts";
 import { account, accounts, prefs } from "./config.ts";
@@ -103,61 +103,93 @@ function resolveClaudeModel(a: Account, id: "haiku" | "sonnet" | "opus"): ModelI
 }
 
 /**
- * Picks the soonest-expiring Claude subscription that Baton may choose by itself (Claude Work only if the owner has allowed that)
- * while always keeping the exact requested model consistent across accounts.
+ * Picks the soonest-expiring personal subscription that Baton may choose by itself (Claude only by default; Codex or a pinned account
+ * when enabled under Settings › Tools; Claude Work only if allowed under Settings › Safety).
  */
 export function pickPersonalClaude(
   modelId: "haiku" | "sonnet" | "opus",
   tried = new Set<string>(),
 ): { account: Account; model: ModelInfo } | { why: string } {
+  const bg = prefs.background;
+  const other = !!bg?.other;
   const known = quotas();
-  const candidates = accounts
-    .filter((a) => a.provider === "claude" && a.group === "personal" && unasked(a) && a.enabled && a.installed && !tried.has(a.id))
-    .map((a) => {
-      const m = resolveClaudeModel(a, modelId);
-      const o = outlookOf(
-        a,
-        m.id,
-        known.find((q) => q.account === a.id),
-      );
-      return { a, m, account: a.id, verdict: "ok" as const, ...o };
-    });
-  if (!candidates.length) {
+  const resolveModel = (a: Account): { model?: ModelInfo; why?: string } => {
+    const models = hub.capsOf(a.id)?.models || [];
+    if (other && bg?.account === a.id && bg.model) {
+      if (a.provider === "claude" && bg.model === "default") return { why: "Choose a model by its name" };
+      const exact = models.find((m) => m.id === bg.model);
+      if (exact) return { model: exact };
+      return models.length ? { why: `${a.label} does not offer ${bg.model}` } : { model: { id: bg.model, name: bg.model } };
+    }
+    if (a.provider === "claude") return { model: resolveClaudeModel(a, modelId) };
+    const m = tierModel(models, modelId);
+    return m ? { model: m } : { why: `${a.label} has not said which models it has` };
+  };
+  const checkCandidate = (x: { a: Account; m: ModelInfo } & Outlook): string | undefined => {
+    if (missing(x.a, x.m.id)) return missing(x.a, x.m.id)!;
+    if (x.m.metered || isMetered(x.a, x.m.id)) return `${x.m.name} bills per token`;
+    if (x.state === "out") return `${x.a.label} is signed out`;
+    if (x.state === "spent") return `${x.a.label} is at its limit`;
+    if (x.state === "kept") return `${x.a.label} is down to its reserve`;
+    if ((resting.get(x.a.id) || 0) > now()) return `${x.a.label} is cooling down after a limit`;
+  };
+  if (other && bg?.account) {
+    const a = account(bg.account);
+    if (!a) return { why: "The agent chosen for background tasks no longer exists" };
+    if (tried.has(a.id)) return { why: `${a.label} could not answer` };
+    if (!["claude", "codex"].includes(a.provider)) return { why: `${a.label} cannot be used for background tasks` };
+    if (!a.enabled || !a.installed) return { why: `${a.label} is not available` };
+    if (a.group !== "personal" || !unasked(a)) return { why: `${a.label} is not chosen by itself (Settings › Safety)` };
+    const res = resolveModel(a);
+    if (!res.model) return { why: res.why || `${a.label} has not said which models it has` };
+    const o = outlookOf(
+      a,
+      res.model.id,
+      known.find((q) => q.account === a.id),
+    );
+    const why = checkCandidate({ a, m: res.model, ...o });
+    return why ? { why } : { account: a, model: res.model };
+  }
+  const pool = accounts.filter(
+    (a) =>
+      (a.provider === "claude" || (other && a.provider === "codex")) &&
+      a.group === "personal" &&
+      unasked(a) &&
+      a.enabled &&
+      a.installed &&
+      !tried.has(a.id),
+  );
+  if (!pool.length) {
     return {
-      why: tried.size
-        ? "No other personal Claude subscription (Claude 1 / Claude 2) is available"
-        : "No personal Claude subscription (Claude 1 / Claude 2) is enabled",
+      why: other
+        ? tried.size
+          ? "No other personal background agent is available"
+          : "No personal background agent is enabled"
+        : tried.size
+          ? "No other personal Claude subscription (Claude 1 / Claude 2) is available"
+          : "No personal Claude subscription (Claude 1 / Claude 2) is enabled",
     };
   }
-  let lastWhy = "No personal Claude subscription can run right now";
-  const ok = candidates.filter((x) => {
-    if (missing(x.a, x.m.id)) {
-      lastWhy = missing(x.a, x.m.id)!;
-      return false;
+  let lastWhy = other ? "No eligible agent can run right now" : "No personal Claude subscription can run right now";
+  const candidates = pool.flatMap((a) => {
+    const res = resolveModel(a);
+    if (!res.model) {
+      lastWhy = res.why || `${a.label} has not said which models it has`;
+      return [];
     }
-    if (x.m.metered || isMetered(x.a, x.m.id)) {
-      lastWhy = `${x.m.name} bills per token`;
-      return false;
-    }
-    if (x.state === "out") {
-      lastWhy = `${x.a.label} is signed out`;
-      return false;
-    }
-    if (x.state === "spent") {
-      lastWhy = `${x.a.label} is at its limit`;
-      return false;
-    }
-    if (x.state === "kept") {
-      lastWhy = `${x.a.label} is down to its reserve`;
-      return false;
-    }
-    if ((resting.get(x.a.id) || 0) > now()) {
-      lastWhy = `${x.a.label} is cooling down after a limit`;
-      return false;
-    }
-    return true;
+    const o = outlookOf(
+      a,
+      res.model.id,
+      known.find((q) => q.account === a.id),
+    );
+    return [{ a, m: res.model, account: a.id, verdict: "ok" as const, ...o }];
   });
-  ok.sort(byExpiry);
+  const ok = candidates.filter((x) => {
+    const why = checkCandidate(x);
+    if (why) lastWhy = why;
+    return !why;
+  });
+  ok.sort((x, y) => Number(y.a.provider === "claude") - Number(x.a.provider === "claude") || byExpiry(x, y));
   return ok[0] ? { account: ok[0].a, model: ok[0].m } : { why: lastWhy };
 }
 

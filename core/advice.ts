@@ -115,3 +115,11 @@ export const smallOf = (l: ModelInfo[] = []): ModelInfo | undefined =>
 export const thinkerOf = (l: ModelInfo[] = []): ModelInfo | undefined =>
   l.filter((m) => !m.metered && !isSmall(m) && family(m, MIDDLE) >= 0).sort((a, b) => family(a, MIDDLE) - family(b, MIDDLE))[0] ??
   smallOf(l);
+/** Maps a Claude model tier to a non-metered model of any account. Undefined when no eligible model is known yet. */
+export function tierModel(l: ModelInfo[] = [], tier: "haiku" | "sonnet" | "opus"): ModelInfo | undefined {
+  const ok = l.filter((m) => !m.metered && m.id !== "default");
+  const fallback = ok.find((m) => m.isDefault) ?? ok[0];
+  if (tier === "haiku") return smallOf(ok) ?? thinkerOf(ok) ?? fallback;
+  if (tier === "opus") return strongOf(ok) ?? thinkerOf(ok) ?? fallback;
+  return thinkerOf(ok) ?? strongOf(ok) ?? smallOf(ok) ?? fallback;
+}

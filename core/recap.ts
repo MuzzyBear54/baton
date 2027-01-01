@@ -1,7 +1,7 @@
 // Short summary of everything important since the owner's last prompt, on Sonnet at low effort outside the session's own context.
 // Reads Baton's live unified transcript, so it works mid-run and across Claude, Codex, Antigravity, OpenCode and Local without touching the
 // running turn or its cache. The account of an institution reads sessions of others only if the owner has allowed that (policy.ts).
-import { byExpiry, outlook, thinkerOf, type Outlook } from "./advice.ts";
+import { byExpiry, outlook, thinkerOf, tierModel, type Outlook } from "./advice.ts";
 import { account, accounts, prefs } from "./config.ts";
 import { framed } from "./digest.ts";
 import { findings, found } from "./findings.ts";
@@ -261,7 +261,9 @@ export function eligible(
   m: ModelInfo,
   o = outlookOf(to, m.id),
 ): string | undefined {
-  if (to.provider !== "claude" || !to.enabled || !to.installed) return `${to.label} is not available`;
+  const bg = prefs.background;
+  const okProvider = to.provider === "claude" || (!!bg?.other && to.provider === "codex");
+  if (!okProvider || !to.enabled || !to.installed) return `${to.label} is not available`;
   const why = s ? unreadable(s, to) : unasked(to) ? undefined : `${to.label} is not chosen by itself (Settings › Safety)`;
   if (why) return why;
   if (missing(to, m.id)) return missing(to, m.id);
@@ -272,7 +274,7 @@ export function eligible(
   if ((resting.get(to.id) || 0) > now()) return `${to.label} is cooling down after a limit`;
 }
 
-/** Picks the best eligible Claude subscription (weekly reset first, then 5-hour reset via byExpiry) and its middle model (Sonnet). */
+/** Picks the best eligible subscription (Claude only by default; Codex when enabled under Settings › Tools). */
 export function pickAccount(
   s: Pick<Session, "account" | "cwd" | "place"> | null,
   tried = new Set<string>(),
@@ -281,27 +283,72 @@ export function pickAccount(
     "account" | "cwd" | "place"
   >[] = [],
 ): { account: Account; model: ModelInfo } | { why: string } {
+  const bg = prefs.background;
+  const other = !!bg?.other;
   const known = quotas();
-  const candidates = accounts
-    .filter((a) => a.provider === "claude" && a.enabled && a.installed && !tried.has(a.id))
-    .map((a) => {
-      const m = thinkerOf(hub.capsOf(a.id)?.models) ?? FALLBACK_MODEL;
-      const o = outlookOf(
-        a,
-        m.id,
-        known.find((q) => q.account === a.id),
-      );
-      return { a, m, account: a.id, verdict: "ok" as const, ...o };
-    });
-  if (!candidates.length) return { why: tried.size ? "No other Claude subscription is available" : "No Claude subscription is enabled" };
-  let lastWhy = "No Claude subscription can summarize right now";
+  const resolveModel = (a: Account): { model?: ModelInfo; why?: string } => {
+    const models = hub.capsOf(a.id)?.models || [];
+    if (other && bg?.account === a.id && bg.model) {
+      if (a.provider === "claude" && bg.model === "default") return { why: "Choose a model by its name" };
+      const exact = models.find((m) => m.id === bg.model);
+      if (exact) return { model: exact };
+      return models.length ? { why: `${a.label} does not offer ${bg.model}` } : { model: { id: bg.model, name: bg.model } };
+    }
+    if (a.provider === "claude") return { model: thinkerOf(models) ?? FALLBACK_MODEL };
+    const m = tierModel(models, "sonnet");
+    return m ? { model: m } : { why: `${a.label} has not said which models it has` };
+  };
+  if (other && bg?.account) {
+    const a = account(bg.account);
+    if (!a) return { why: "The agent chosen for background tasks no longer exists" };
+    if (tried.has(a.id)) return { why: `${a.label} could not answer` };
+    if (!["claude", "codex"].includes(a.provider)) return { why: `${a.label} cannot be used for background tasks` };
+    const res = resolveModel(a);
+    if (!res.model) return { why: res.why || `${a.label} has not said which models it has` };
+    const o = outlookOf(
+      a,
+      res.model.id,
+      known.find((q) => q.account === a.id),
+    );
+    const why = eligible(s, a, res.model, o);
+    return why ? { why } : { account: a, model: res.model };
+  }
+  const pool = accounts.filter(
+    (a) => (a.provider === "claude" || (other && a.provider === "codex")) && a.enabled && a.installed && !tried.has(a.id),
+  );
+  if (!pool.length)
+    return {
+      why: other
+        ? tried.size
+          ? "No other background agent is available"
+          : "No eligible agent is enabled"
+        : tried.size
+          ? "No other Claude subscription is available"
+          : "No Claude subscription is enabled",
+    };
+  let lastWhy = other ? "No eligible agent can summarize right now" : "No Claude subscription can summarize right now";
+  const candidates = pool.flatMap((a) => {
+    const res = resolveModel(a);
+    if (!res.model) {
+      lastWhy = res.why || `${a.label} has not said which models it has`;
+      return [];
+    }
+    const o = outlookOf(
+      a,
+      res.model.id,
+      known.find((q) => q.account === a.id),
+    );
+    return [{ a, m: res.model, account: a.id, verdict: "ok" as const, ...o }];
+  });
   const ok = candidates.filter((x) => {
     const why = eligible(s, x.a, x.m, x);
     if (why) lastWhy = why;
     return !why;
   });
   const closed = new Map(ok.map((x) => [x.a.id, kids.filter((k) => unreadable(k, x.a)).length]));
-  ok.sort((x, y) => closed.get(x.a.id)! - closed.get(y.a.id)! || byExpiry(x, y));
+  ok.sort(
+    (x, y) => closed.get(x.a.id)! - closed.get(y.a.id)! || Number(y.a.provider === "claude") - Number(x.a.provider === "claude") || byExpiry(x, y),
+  );
   return ok[0] ? { account: ok[0].a, model: ok[0].m } : { why: lastWhy };
 }
 

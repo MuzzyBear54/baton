@@ -626,6 +626,12 @@ export const rpc: Record<string, H> = {
   check: (p) => sysCheck(p.id),
   prefs: (p) => {
     if (p.ideaWeb) p = { ...p, ideaWeb: { on: !!p.ideaWeb.on, sites: readSites(p.ideaWeb.sites) } };
+    if (p.background) {
+      const other = !!p.background.other;
+      const acc = typeof p.background.account === "string" && p.background.account.trim() ? p.background.account.trim() : undefined;
+      const mod = acc && typeof p.background.model === "string" && p.background.model.trim() ? p.background.model.trim() : undefined;
+      p = { ...p, background: { other, ...(acc ? { account: acc } : {}), ...(mod ? { model: mod } : {}) } };
+    }
     const r = setPrefs(p);
     if (p.reserve || p.apart) quota.publish();
     if (p.apart) hub.emit({ t: "accounts", list: boot().accounts });
