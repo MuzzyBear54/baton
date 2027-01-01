@@ -1,5 +1,5 @@
 // The "tar" of the Linux package and of the archive for every other Linux (build.ts). Written here, because a Mac's tar would bring its own extras.
-import { chmodSync, cpSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export interface Entry {
@@ -57,16 +57,22 @@ export function entries(dir: string, at = "."): Entry[] {
 
 /**
  * The archive: the files that the package puts into /usr (laid out in `laid`), in one folder "baton" with the script that puts them into one
- * person's home. `dir` is where it is put together; `about` goes into build.json and says which processor it is for.
+ * person's home. Assemble entries directly so a staging path can never overwrite or delete files.
+ * Keep the unused second argument for callers of the original packaging API.
  */
-export function archive(laid: string, dir: string, about: { version: string; built: number; arch: string }): Uint8Array {
-  const top = join(dir, "baton");
-  rmSync(dir, { recursive: true, force: true });
-  cpSync(join(laid, "usr/lib/baton"), join(top, "lib"), { recursive: true });
-  cpSync(join(laid, "usr/share"), join(top, "share"), { recursive: true });
-  writeFileSync(join(top, "lib/build.json"), JSON.stringify({ ...about, how: "user" }));
-  writeFileSync(join(top, "install"), readFileSync(join(import.meta.dir, "portable-install.sh")));
-  chmodSync(join(top, "install"), 0o755);
-  const l = entries(dir).map((e) => ({ ...e, name: e.name.slice(2) })); // "baton/…", without "./"
-  return Bun.gzipSync(new Uint8Array(tar(l, about.built)), { level: 9 });
+export function archive(laid: string, _dir: string, about: { version: string; built: number; arch: string }): Uint8Array {
+  const tree = (source: string, dest: string): Entry[] => [
+    { name: dest + "/", mode: 0o755 },
+    ...entries(join(laid, source)).map((e) => ({ ...e, name: dest + e.name.slice(1) })),
+  ];
+  const lib = tree("usr/lib/baton", "baton/lib").filter((e) => e.name !== "baton/lib/build.json");
+  lib.push({ name: "baton/lib/build.json", mode: 0o644, data: Buffer.from(JSON.stringify({ ...about, how: "user" })) });
+  lib.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const files = [
+    { name: "baton/", mode: 0o755 },
+    { name: "baton/install", mode: 0o755, data: readFileSync(join(import.meta.dir, "portable-install.sh")) },
+    ...lib,
+    ...tree("usr/share", "baton/share"),
+  ];
+  return Bun.gzipSync(new Uint8Array(tar(files, about.built)), { level: 9 });
 }
